@@ -1,0 +1,216 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitoring PID ESP32</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+* { box-sizing:border-box; }
+body {
+  margin:0; padding:20px;
+  font-family:Arial,sans-serif;
+  background:#eef2f7; color:#1e293b;
+}
+.container { max-width:1000px; margin:auto; }
+header {
+  background:#163b63; color:white;
+  padding:24px; border-radius:14px;
+  margin-bottom:18px;
+}
+header h2 { margin:0 0 8px; }
+#connection { font-size:13px; color:#bfdbfe; }
+.cards {
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:14px;
+}
+.card {
+  background:white; padding:20px;
+  border-radius:12px;
+  box-shadow:0 2px 8px #0001;
+}
+.card p { color:#64748b; margin:0; font-size:13px; }
+.value { font-size:30px; font-weight:bold; margin-top:12px; }
+.green { color:#16a34a; }
+.blue { color:#2563eb; }
+.orange { color:#ea580c; }
+.chart {
+  background:white; padding:20px;
+  border-radius:12px; margin-top:16px;
+}
+.chart-area { height:300px; }
+.info { margin-top:16px; color:#64748b; font-size:13px; }
+@media(min-width:650px) {
+  .cards { grid-template-columns:repeat(3,1fr); }
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<header>
+  <h2>MONITORING PID ESP32</h2>
+  <p>Sistem Pengendalian Suhu Ruangan</p>
+  <div id="connection">Menghubungkan...</div>
+</header>
+
+<div class="cards">
+  <div class="card">
+    <p>SUHU AKTUAL</p>
+    <div class="value green" id="suhu">-- °C</div>
+  </div>
+  <div class="card">
+    <p>SETPOINT</p>
+    <div class="value blue" id="setpoint">28 °C</div>
+  </div>
+  <div class="card">
+    <p>SUDUT SERVO</p>
+    <div class="value orange" id="servo">-- °</div>
+  </div>
+  <div class="card">
+    <p>KIPAS</p>
+    <div class="value green">ON</div>
+  </div>
+  <div class="card">
+    <p>LAMPU</p>
+    <div class="value green">ON</div>
+  </div>
+</div>
+
+<div class="chart">
+  <h3>Grafik Suhu Real-Time</h3>
+  <div class="chart-area">
+    <canvas id="grafik"></canvas>
+  </div>
+</div>
+
+<div class="info">
+  Waktu data terakhir: <b id="waktu">Belum ada data</b>
+  <br>Data diperbarui otomatis setiap 5 detik.
+</div>
+
+</div>
+
+<script>
+// URL Apps Script milik kamu
+const API_URL =
+"https://script.google.com/macros/s/AKfycbz-sFI9yMxHdKmfm9KjrSfFPzG-lPgMC0VP3eLTZo2vlBhwuwbSoAc7GqVx6AKzW715yQ/exec";
+
+let chart;
+
+function ambilData(action) {
+  return new Promise((resolve,reject) => {
+    const callback = "cb_" + Math.random().toString(36).slice(2);
+    const script = document.createElement("script");
+
+    window[callback] = data => {
+      resolve(data);
+      delete window[callback];
+      script.remove();
+    };
+
+    script.onerror = () => {
+      delete window[callback];
+      script.remove();
+      reject(new Error("Gagal mengambil data"));
+    };
+
+    script.src = API_URL +
+      "?action=" + action +
+      "&callback=" + callback +
+      "&t=" + Date.now();
+
+    document.body.appendChild(script);
+  });
+}
+
+function buatGrafik(data) {
+  const labels = data.map(d => d.waktuMenit.toFixed(1));
+  const suhu = data.map(d => d.suhu);
+  const setpoint = data.map(d => d.setpoint);
+
+  if (!chart) {
+    chart = new Chart(document.getElementById("grafik"), {
+      type:"line",
+      data:{
+        labels,
+        datasets:[
+          {
+            label:"Suhu Aktual (°C)",
+            data:suhu,
+            borderColor:"#16a34a",
+            backgroundColor:"#16a34a",
+            tension:0.3
+          },
+          {
+            label:"Setpoint (°C)",
+            data:setpoint,
+            borderColor:"#2563eb",
+            borderDash:[6,5],
+            tension:0
+          }
+        ]
+      },
+      options:{
+        responsive:true,
+        maintainAspectRatio:false,
+        animation:false,
+        scales:{
+          x:{title:{display:true,text:"Waktu (menit)"}},
+          y:{title:{display:true,text:"Suhu (°C)"}}
+        }
+      }
+    });
+  } else {
+    chart.data.labels = labels;
+    chart.data.datasets[0].data = suhu;
+    chart.data.datasets[1].data = setpoint;
+    chart.update("none");
+  }
+}
+
+async function updateDashboard() {
+  try {
+    const [latest,history] = await Promise.all([
+      ambilData("latest"),
+      ambilData("history")
+    ]);
+
+    if (!latest) {
+      document.getElementById("connection").innerText =
+        "Belum ada data ESP32";
+      return;
+    }
+
+    document.getElementById("suhu").innerText =
+      Number(latest.suhu).toFixed(1) + " °C";
+
+    document.getElementById("setpoint").innerText =
+      Number(latest.setpoint).toFixed(1) + " °C";
+
+    document.getElementById("servo").innerText =
+      latest.servo + " °";
+
+    document.getElementById("waktu").innerText =
+      latest.waktu;
+
+    document.getElementById("connection").innerText =
+      "Terhubung | Data berhasil diperbarui";
+
+    buatGrafik(history);
+
+  } catch(error) {
+    document.getElementById("connection").innerText =
+      "Koneksi gagal: " + error.message;
+  }
+}
+
+updateDashboard();
+setInterval(updateDashboard,5000);
+</script>
+</body>
+</html>
